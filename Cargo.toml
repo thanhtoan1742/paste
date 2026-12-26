@@ -11,9 +11,10 @@ nanoid = "0.5"
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-hmac = "0.12"
-sha2 = "0.10"
+bytes = "1.9"
+http-body = "1"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tower = "0.5"
 http = "1"

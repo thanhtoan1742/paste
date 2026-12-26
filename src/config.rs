@@ -1,7 +1,9 @@
 use serde::Deserialize;
 use tracing::warn;
 
+// Unknown keys are an error: a typo in `lockdown` must not start a public server
 #[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default = "default_bind")]
     pub bind: String,
@@ -23,10 +25,21 @@ pub struct Config {
     pub user: String,
     #[serde(default = "default_password")]
     pub password: String,
-    #[serde(default = "default_secret")]
-    pub secret: String,
+    /// Longest a login can last, however active it is.
     #[serde(default = "default_session_ttl_secs")]
     pub session_ttl_secs: u64,
+    /// A login ends after this long without activity.
+    #[serde(default = "default_session_idle_mins")]
+    pub session_idle_mins: u64,
+    /// Memory for all pastes together, including uploads in progress.
+    #[serde(default = "default_max_total_bytes")]
+    pub max_total_bytes: usize,
+    /// Mark the session cookie Secure. When unset, follow X-Forwarded-Proto.
+    #[serde(default)]
+    pub cookie_secure: Option<bool>,
+    /// No longer used; accepted so that existing config files keep working.
+    #[serde(default)]
+    pub secret: Option<String>,
 }
 
 impl Default for Config {
@@ -42,8 +55,11 @@ impl Default for Config {
             lockdown: default_lockdown(),
             user: default_user(),
             password: default_password(),
-            secret: default_secret(),
             session_ttl_secs: default_session_ttl_secs(),
+            session_idle_mins: default_session_idle_mins(),
+            max_total_bytes: default_max_total_bytes(),
+            cookie_secure: None,
+            secret: None,
         }
     }
 }
@@ -78,8 +94,11 @@ fn default_user() -> String {
 fn default_password() -> String {
     "pass".to_string()
 }
-fn default_secret() -> String {
-    "change_me_secret".to_string()
+fn default_session_idle_mins() -> u64 {
+    30
+}
+fn default_max_total_bytes() -> usize {
+    64 * 1024 * 1024
 }
 fn default_session_ttl_secs() -> u64 {
     8 * 3600
@@ -92,27 +111,64 @@ pub fn load(path: &str) -> Result<Config, String> {
         .map_err(|e| format!("failed to parse config {path}: {e}"))?;
 
     normalize_prefix(&mut config);
+    config.validate()?;
 
     if config.lockdown && config.user == "user" && config.password == "pass" {
         warn!("lockdown enabled but using default credentials (user:pass); set user and password in paste.toml");
     }
-    if config.secret == "change_me_secret" {
-        warn!("using default token secret; set a strong secret in paste.toml");
+    if config.secret.is_some() {
+        warn!("`secret` is no longer used and can be removed from the config");
     }
 
     Ok(config)
 }
 
+impl Config {
+    /// Largest request body worth reading: one full paste plus form overhead.
+    pub fn max_body(&self) -> usize {
+        self.max_size.max(self.max_image_size).saturating_add(16 * 1024)
+    }
+
+    /// Slots and memory that anonymous visitors may fill. The rest is kept
+    /// free so that a flood of public pastes can't lock out logged-in use.
+    pub fn anonymous_pastes(&self) -> usize {
+        self.max_pastes - self.max_pastes / 8
+    }
+
+    pub fn anonymous_bytes(&self) -> usize {
+        self.max_total_bytes - self.max_total_bytes / 4
+    }
+
+    pub fn max_ttl_mins(&self) -> u64 {
+        self.max_ttl_secs / 60
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.max_ttl_secs < 60 || self.max_ttl_secs > 366 * 86400 {
+            return Err("max_ttl_secs must be between 60 and 31622400 (366 days)".into());
+        }
+        if self.default_ttl_mins == 0 || self.default_ttl_mins > self.max_ttl_mins() {
+            return Err("default_ttl_mins must be at least 1 and within max_ttl_secs".into());
+        }
+        if self.anonymous_bytes() < self.max_body() {
+            return Err(format!(
+                "max_total_bytes is too small: three quarters of it must hold one paste of {} bytes",
+                self.max_body()
+            ));
+        }
+        if self.max_pastes == 0 {
+            return Err("max_pastes must be at least 1".into());
+        }
+        if self.prefix.contains(|c: char| !(c.is_ascii_alphanumeric() || "/-_.~".contains(c))) || self.prefix.contains("//") {
+            return Err(format!("prefix {:?} is not a plain URL path", self.prefix));
+        }
+        Ok(())
+    }
+}
+
 fn normalize_prefix(config: &mut Config) {
-    if config.prefix.is_empty() {
-        return;
-    }
-    if !config.prefix.starts_with('/') {
-        config.prefix.insert(0, '/');
-    }
-    while config.prefix.len() > 1 && config.prefix.ends_with('/') {
-        config.prefix.pop();
-    }
+    let path = config.prefix.trim_matches('/');
+    config.prefix = if path.is_empty() { String::new() } else { format!("/{path}") };
 }
 
 #[cfg(test)]
@@ -131,8 +187,9 @@ mod tests {
         assert!(!config.lockdown);
         assert_eq!(config.user, "user");
         assert_eq!(config.password, "pass");
-        assert_eq!(config.secret, "change_me_secret");
         assert_eq!(config.session_ttl_secs, 28800);
+        assert_eq!(config.session_idle_mins, 30);
+        assert!(config.validate().is_ok());
     }
 
     #[test]
@@ -172,37 +229,42 @@ password = "pass123"
         assert_eq!(config.max_image_size, 20_971_520);
         assert_eq!(config.user, "user");
         assert_eq!(config.password, "pass");
-        assert_eq!(config.secret, "change_me_secret");
     }
 
     #[test]
     fn prefix_normalization() {
-        let mut config = Config {
-            prefix: "paste".to_string(),
-            ..Config::default()
-        };
-        normalize_prefix(&mut config);
-        assert_eq!(config.prefix, "/paste");
+        for (given, want) in [("paste", "/paste"), ("/paste/", "/paste"), ("//paste//", "/paste"), ("", ""), ("/", ""), ("/a/b/", "/a/b")] {
+            let mut config = Config { prefix: given.to_string(), ..Config::default() };
+            normalize_prefix(&mut config);
+            assert_eq!(config.prefix, want);
+        }
+    }
 
-        let mut config = Config {
-            prefix: "/paste/".to_string(),
-            ..Config::default()
-        };
-        normalize_prefix(&mut config);
-        assert_eq!(config.prefix, "/paste");
+    #[test]
+    fn unknown_keys_are_rejected_but_the_old_secret_is_not() {
+        assert!(toml::from_str::<Config>("lockdwon = true").is_err());
+        assert!(toml::from_str::<Config>("secret = \"x\"").is_ok());
+    }
 
-        let mut config = Config {
-            prefix: "//paste//".to_string(),
-            ..Config::default()
+    #[test]
+    fn impossible_settings_are_rejected() {
+        let bad = |f: fn(&mut Config)| {
+            let mut c = Config::default();
+            f(&mut c);
+            c.validate().is_err()
         };
-        normalize_prefix(&mut config);
-        assert_eq!(config.prefix, "//paste");
+        assert!(bad(|c| c.default_ttl_mins = 5000));
+        assert!(bad(|c| c.default_ttl_mins = 0));
+        assert!(bad(|c| c.max_ttl_secs = u64::MAX));
+        assert!(bad(|c| c.max_total_bytes = 1024));
+        assert!(bad(|c| c.max_pastes = 0));
+        assert!(bad(|c| c.prefix = "/a\"b".into()));
+    }
 
-        let mut config = Config {
-            prefix: String::new(),
-            ..Config::default()
-        };
+    #[test]
+    fn example_config_is_valid() {
+        let mut config: Config = toml::from_str(include_str!("../paste.example.toml")).unwrap();
         normalize_prefix(&mut config);
-        assert_eq!(config.prefix, "");
+        config.validate().unwrap();
     }
 }

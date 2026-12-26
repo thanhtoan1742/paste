@@ -1,10 +1,13 @@
-mod auth;
-mod base64;
 mod config;
+mod form;
 mod handlers;
+mod image;
 mod multipart;
+mod session;
 mod state;
 mod templates;
+mod text;
+mod upload;
 
 use std::future::IntoFuture;
 use std::time::Instant;
@@ -82,6 +85,7 @@ async fn main() {
         bind = %bind,
         max_pastes = state.config.max_pastes,
         max_size = state.config.max_size,
+        max_total_bytes = state.config.max_total_bytes,
         max_ttl_secs = state.config.max_ttl_secs,
         lockdown = state.config.lockdown,
         prefix = %state.config.prefix,
@@ -96,6 +100,7 @@ async fn main() {
             ));
             loop {
                 interval.tick().await;
+                state.sessions.sweep();
                 let mut pastes = state.pastes.write().await;
                 let before = pastes.len();
                 pastes.retain(|_, entry| Instant::now() < entry.expires_at);
