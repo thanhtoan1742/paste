@@ -1,16 +1,18 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1-alpine AS builder
+# Pinned: an unnoticed toolchain change once broke the caching below
+FROM rust:1.100-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 
 # Cache dependency compilation separately from source changes
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release
-RUN rm -f target/release/deps/paste*
 
 COPY src/ src/
-RUN cargo build --release
+# COPY keeps file times, so without touch cargo can consider the dummy main.rs
+# above still up to date and ship an empty program
+RUN touch src/main.rs && cargo build --release
 
 FROM scratch
 COPY --from=builder /src/target/release/paste /paste
