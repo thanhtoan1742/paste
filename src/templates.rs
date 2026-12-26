@@ -360,6 +360,8 @@ pub fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 #[cfg(test)]
@@ -742,6 +744,13 @@ mod tests {
     fn view_image_page_escapes_filename() {
         let html = view_image_page("", "image/png", "<x>.png", 500, "a");
         assert!(html.contains("&lt;x&gt;.png"));
+    }
+
+    #[test]
+    fn view_image_page_filename_cannot_add_attributes() {
+        let html = view_image_page("", "image/png", "x\" onerror=\"alert(1)", 1, "a");
+        assert!(!html.contains("\" onerror="));
+        assert!(html.contains("alt=\"x&quot; onerror=&quot;alert(1)\""));
     }
 
     #[test]
