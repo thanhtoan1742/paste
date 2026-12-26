@@ -10,6 +10,16 @@ const size = n => {
   return (unit === 'B' ? v : v.toFixed(1).replace(/\.0$/, '')) + ' ' + unit;
 };
 
+/* ---- After logging out ---- */
+// Browsers can restore a page from memory on Back, even after logout. Keep it
+// hidden until the server confirms that it may still be shown.
+addEventListener('pageshow', async e => {
+  if (!e.persisted || !('loggedIn' in document.body.dataset)) return;
+  document.body.hidden = true;
+  const reply = await fetch(location.href, { method: 'HEAD', redirect: 'manual' }).catch(() => null);
+  if (reply?.status === 200) document.body.hidden = false; else location.reload();
+});
+
 /* ---- Dialogs ---- */
 // `ok` is a button or link; Cancel has focus and Escape closes.
 function ask(title, detail, ok) {

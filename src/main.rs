@@ -2,6 +2,7 @@ mod config;
 mod form;
 mod handlers;
 mod image;
+mod listener;
 mod multipart;
 mod session;
 mod state;
@@ -114,7 +115,7 @@ async fn main() {
 
     let app = handlers::build_app(state);
 
-    let listener = match tokio::net::TcpListener::bind(&bind).await {
+    let listener = match listener::bind(&bind).await {
         Ok(l) => l,
         Err(e) => {
             error!(bind = %bind, error = %e, "failed to bind listener");

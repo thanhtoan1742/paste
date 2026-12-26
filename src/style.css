@@ -60,7 +60,7 @@ select,.num{display:block;min-height:44px;padding:0 .6rem;border:1px solid var(-
 .line{display:flex;border-radius:3px}
 .line:hover{background:var(--bg)}
 .line.copied{background:var(--soft);box-shadow:inset 3px 0 0 var(--accent)}
-.ln{flex:none;min-width:3.2ch;padding:0 .5rem;border:0;background:none;color:var(--muted);font:inherit;font-size:.85rem;text-align:right;cursor:pointer;user-select:none;-webkit-user-select:none}
+.ln{flex:none;align-self:flex-start;min-width:3.2ch;padding:0 .5rem;border:0;background:none;color:var(--muted);font:inherit;font-size:.85rem;text-align:right;cursor:pointer;user-select:none;-webkit-user-select:none}
 .ln:hover{color:var(--accent)}
 .lt{flex:1;min-width:0;min-height:1.6em;white-space:pre-wrap;overflow-wrap:anywhere}
 .text a{color:var(--accent)}

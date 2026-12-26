@@ -21,13 +21,14 @@ pub fn home_path(prefix: &str) -> &str {
     if prefix.is_empty() { "/" } else { prefix }
 }
 
-fn head(nonce: &str, title: &str, page_class: &str) -> String {
+fn head(nonce: &str, title: &str, page_class: &str, logged_in: bool) -> String {
     format!(
         r#"<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><style nonce="{nonce}">{STYLE}</style><script nonce="{nonce}">document.documentElement.classList.add('js')</script></head>
-<body><div class="page{page_class}">
+<body{state}><div class="page{page_class}">
 "#,
         title = escape(title),
+        state = if logged_in { " data-logged-in" } else { "" },
     )
 }
 
@@ -128,7 +129,7 @@ pub fn home_page(config: &Config, nonce: &str, logged_in: bool, error: Option<&s
 </form>
 {list}</main>
 {tail}"#,
-        head = head(nonce, "paste", ""),
+        head = head(nonce, "paste", "", logged_in),
         header = header(config, &right),
         home = home_path(prefix),
         max_image = config.max_image_size,
@@ -234,7 +235,7 @@ pub fn paste_page(config: &Config, nonce: &str, logged_in: bool, id: &str, entry
     };
     let delete = if logged_in { delete_form(config, id) } else { String::new() };
     (
-        format!("{}{}<main>{before}", head(nonce, &title, " view"), header(config, &right)),
+        format!("{}{}<main>{before}", head(nonce, &title, " view", logged_in), header(config, &right)),
         format!(
             r#"
 <p class="meta">{name}<span class="tag">{tag}</span> <span class="hint">{who} {size}, expires in {left}</span></p>
@@ -271,7 +272,7 @@ pub fn unavailable_page(config: &Config, nonce: &str, logged_in: bool, id: &str)
     };
     format!(
         "{}{}<main class=\"gone\"><h1>This paste isn’t available</h1>{body}</main>{}",
-        head(nonce, "Not available - paste", ""),
+        head(nonce, "Not available - paste", "", logged_in),
         header(config, &right),
         tail(nonce),
     )
@@ -285,7 +286,7 @@ pub fn is_id(s: &str) -> bool {
 pub fn message_page(config: &Config, nonce: &str, title: &str, message: &str) -> String {
     format!(
         "{}{}<main class=\"gone\"><h1>{}</h1><p>{}</p><a class=\"btn main\" href=\"{}\">Go to paste</a></main>{}",
-        head(nonce, "paste", ""),
+        head(nonce, "paste", "", false),
         header(config, ""),
         escape(title),
         escape(message),
@@ -306,7 +307,7 @@ pub fn login_page(config: &Config, nonce: &str, error: Option<&str>, user: &str,
 <label>Password<input name="password" type="password" autocomplete="current-password" required{focus_password}></label>
 <button class="btn main">Log in</button></form></main>
 {tail}"#,
-        head = head(nonce, "Log in - paste", ""),
+        head = head(nonce, "Log in - paste", "", false),
         header = header(config, ""),
         prefix = config.prefix,
         user = escape(user),

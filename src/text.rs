@@ -7,9 +7,11 @@ use std::task::{Context, Poll};
 
 use crate::state::TextBlob;
 
-/// Aim for chunks of about this size, so a view needs little memory however
-/// large the paste is.
+/// Text is escaped in steps of about this many bytes and handed over in even
+/// smaller pieces. The HTTP layer queues up to 16 pieces per connection, so
+/// this keeps slow readers cheap however large the paste is.
 const CHUNK: usize = 16 * 1024;
+const PIECE: usize = 4 * 1024;
 /// Line numbers and links cost far more HTML than the text itself, so they are
 /// only added below these sizes.
 const RICH_BYTES: usize = 512 * 1024;
@@ -50,12 +52,13 @@ pub struct TextPage {
     line: usize,
     rich: bool,
     tail: Option<String>,
+    pending: Bytes,
 }
 
 impl TextPage {
     pub fn new(head: String, blob: Arc<TextBlob>, tail: String) -> Self {
         let rich = is_rich(&blob.text);
-        Self { head: Some(head), blob, pos: Some(0), line: 0, rich, tail: Some(tail) }
+        Self { head: Some(head), blob, pos: Some(0), line: 0, rich, tail: Some(tail), pending: Bytes::new() }
     }
 
     fn next_chunk(&mut self) -> Option<String> {
@@ -107,7 +110,14 @@ impl Body for TextPage {
     type Error = Infallible;
 
     fn poll_frame(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        Poll::Ready(self.next_chunk().map(|c| Ok(Frame::data(Bytes::from(c)))))
+        while self.pending.is_empty() {
+            match self.next_chunk() {
+                Some(chunk) => self.pending = Bytes::from(chunk),
+                None => return Poll::Ready(None),
+            }
+        }
+        let n = self.pending.len().min(PIECE);
+        Poll::Ready(Some(Ok(Frame::data(self.pending.split_to(n)))))
     }
 }
 

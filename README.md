@@ -79,7 +79,7 @@ session_ttl_secs = 28800       # Longest a login can last (8h)
 # cookie_secure = true         # Default: follow the proxy's X-Forwarded-Proto
 ```
 
-Allow the process about 40 MB more than `max_total_bytes`.
+Allow the process about 60 MB more than `max_total_bytes`, so 128 MB with the default. At most 128 connections are served at once, and one on which nothing moves for two minutes is closed.
 
 Behind Cloudflare, visitor addresses in the log come from `CF-Connecting-IP`. They are for information only: a request that doesn't pass through Cloudflare can claim any address.
 
